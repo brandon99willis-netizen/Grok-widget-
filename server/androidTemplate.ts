@@ -1209,16 +1209,20 @@ Google Play requires a **signed Android App Bundle (\`.aab\`)**—not a debug AP
 `
   );
 
-  // GitHub Actions auto-build workflow for both Play Store .aab bundle and debug .apk
+  // GitHub Actions auto-build workflow: publishes a direct installable .apk to GitHub Releases
+  // plus keeps an .aab artifact for Google Play Internal App Sharing
   const artifactSlug = appName.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'atlas';
   zip.file(
-    '.github/workflows/build-play-store.yml',
-    `name: Build Play Store Bundle (.aab) & APK
+    '.github/workflows/build-apk.yml',
+    `name: Build Installable APK (GitHub Release)
 
 on:
   push:
     branches: [ main, master ]
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -1232,12 +1236,20 @@ jobs:
           distribution: temurin
           java-version: 17
 
+      - name: Ensure Android SDK 35 is installed
+        run: |
+          SDK_MANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [ -x "$SDK_MANAGER" ]; then
+            yes | "$SDK_MANAGER" --licenses >/dev/null 2>&1 || true
+            "$SDK_MANAGER" "platforms;android-35" "build-tools;35.0.0"
+          fi
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.10.2
 
-      - name: Decode upload keystore (if configured in GitHub Secrets)
+      - name: Decode upload keystore (optional, for signed Play Store .aab)
         id: signing
         env:
           KEYSTORE_B64: \${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -1249,10 +1261,13 @@ jobs:
             echo "signed=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Build Debug APK (for direct phone testing)
-        run: gradle assembleDebug --no-daemon
+      - name: Build Installable APK
+        run: |
+          gradle assembleDebug --no-daemon
+          cp app/build/outputs/apk/debug/app-debug.apk "${artifactSlug}-widget.apk"
 
-      - name: Build Google Play App Bundle (.aab)
+      - name: Build Play Store App Bundle (.aab)
+        continue-on-error: true
         env:
           KEYSTORE_FILE: \${{ steps.signing.outputs.signed == 'true' && format('{0}/upload-keystore.jks', runner.temp) || '' }}
           KEYSTORE_PASSWORD: \${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -1260,45 +1275,64 @@ jobs:
           KEY_PASSWORD: \${{ secrets.ANDROID_KEY_PASSWORD }}
         run: gradle bundleRelease --no-daemon
 
-      - name: Upload Play Store Bundle (.aab)
-        uses: actions/upload-artifact@v4
-        with:
-          name: ${artifactSlug}-play-store-aab
-          path: app/build/outputs/bundle/release/app-release.aab
+      - name: Publish direct APK to GitHub Releases
+        env:
+          GH_TOKEN: \${{ github.token }}
+        run: |
+          if gh release view latest >/dev/null 2>&1; then
+            gh release upload latest "${artifactSlug}-widget.apk" --clobber
+          else
+            gh release create latest "${artifactSlug}-widget.apk" \\
+              --title "${appName} Widget APK" \\
+              --notes "Download **${artifactSlug}-widget.apk** directly on your Android phone and tap to install (allow Install unknown apps when prompted)." \\
+              --latest
+          fi
 
-      - name: Upload Debug APK
+      - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ${artifactSlug}-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: ${artifactSlug}-widget-apk
+          path: ${artifactSlug}-widget.apk
+
+      - name: Upload Play Store Bundle (.aab) artifact
+        if: \${{ hashFiles('app/build/outputs/bundle/release/app-release.aab') != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${artifactSlug}-internal-sharing-aab
+          path: app/build/outputs/bundle/release/app-release.aab
 `
   );
 
-  // Friendly README
+  // Friendly README focused on direct APK install + Play Store Internal App Sharing
   zip.file(
     'README.md',
-    `# ${appName} — Google Play Store Widget Project
+    `# ${appName} — Installable Android Widget APK
 
-Your custom Android app and home-screen widgets linking directly to X and Grok, ready for Google Play (\`.aab\`) or direct phone testing (\`.apk\`).
+Your custom Android app and home-screen widgets linking directly to X and Grok.
 
 - **Application ID:** \`${pkg}\`
 - **Version:** \`${versionName}\` (\`${versionCode}\`)
 
-See **\`PLAY_STORE_GUIDE.md\`** for the complete step-by-step Play Console publishing walkthrough, store graphics, and Data Safety answers.
+## Option 1: Install via GitHub APK + Unknown Sources (Fastest, Free)
+1. Create a new repository on GitHub (public or private) and upload the contents of this unzipped folder — make sure the hidden \`.github/workflows/build-apk.yml\` file is included!
+   *(Tip: Pushing with \`git\` or GitHub Desktop keeps hidden folders intact; the GitHub web drag-and-drop uploader sometimes skips dot-folders.)*
+2. Open the **Actions** tab on GitHub and wait ~2 minutes for **Build Installable APK (GitHub Release)** to finish.
+3. On your Android phone, open your GitHub repo → **Releases** → tap **\`${artifactSlug}-widget.apk\`**.
+4. Open the downloaded APK and tap **Install** (allow **Install unknown apps** for your browser when prompted).
+5. Long-press your home screen → **Widgets** → **${appName}** (or open the app and tap **Add Widget**).
+
+## Option 2: Install privately via Google Play Store (Internal App Sharing)
+Want to install through the Google Play Store app without waiting 14 days or publishing publicly?
+1. Build a signed \`.aab\` or \`.apk\` (using Android Studio → **Build → Generate Signed Bundle / APK**, or GitHub Secrets above).
+2. In **Google Play Console**, open **Testing → Internal app sharing** and upload the file.
+3. Open the private share link on your Android phone — it installs straight through Google Play.
 
 ## Included Home-Screen Widgets
 1. **${appName} Card (4×2)** — Muse-style companion card with mascot, greeting, quick prompts, Talk to ${appName} button, and X shortcut.
 2. **${appName} Pill (4×1)** — Compact Gemini-style search bar with mascot on the left and quick X button on the right.
 3. **${appName} Mini (2×2)** — Cute square mascot shortcut badge.
 
-## Included Play Store Assets
-- \`play-store-assets/play-store-icon-512x512.png\` (512×512 hi-res store icon)
-- \`play-store-assets/play-store-feature-1024x500.png\` (1024×500 feature graphic)
-- \`PRIVACY_POLICY.md\` (ready to publish for Play Console)
-
-## Quick Build
-- **Play Store (.aab):** Open in Android Studio → **Build → Generate Signed Bundle / APK → Android App Bundle**, or add upload keystore secrets to GitHub Actions and run **Build Play Store Bundle (.aab) & APK**.
-- **Direct test (.apk):** Run the workflow on GitHub and download \`app-debug.apk\`, or choose **Build → Build APK(s)** in Android Studio.
+*(Optional public store guide and graphics are also included in \`PLAY_STORE_GUIDE.md\` and \`play-store-assets/\` if you ever decide to publish publicly.)*
 
 - Default Grok destination: \`${defaultDestUrl}\`
 - Linked X profile: \`${xProfileUrl}\`

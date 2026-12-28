@@ -10,33 +10,28 @@ interface ApkPanelProps {
   onNotify: (msg: string) => void;
 }
 
-const CHECKLIST_STORAGE_KEY = 'atlas_play_store_checklist_v1';
+const CHECKLIST_STORAGE_KEY = 'atlas_apk_sideload_checklist_v1';
 
-const PLAY_STORE_STEPS = [
+const INSTALL_STEPS = [
   {
-    id: 'zip',
-    title: 'Download your Play Store project (.zip)',
-    detail: 'Includes the Android App Bundle (.aab) setup, 3 home-screen widgets, and required Play Store artwork.',
+    id: 'download',
+    title: 'Download the project zip below',
+    detail: 'Contains your customized mascot, X/Grok links, 3 native Android widgets, and the automated GitHub APK builder.',
   },
   {
-    id: 'aab',
-    title: 'Build your signed release .aab bundle',
-    detail: 'Open in Android Studio → Build → Generate Signed Bundle / APK → Android App Bundle (or add upload keystore secrets to GitHub Actions).',
+    id: 'github',
+    title: 'Push to a new GitHub repo (keep the hidden .github folder)',
+    detail: 'GitHub Desktop or git push keeps .github/workflows/build-apk.yml intact. Web drag-and-drop sometimes skips hidden folders.',
   },
   {
-    id: 'console',
-    title: 'Create your Google Play Console account',
-    detail: 'Register at play.google.com/console ($25 one-time fee) and verify your developer identity.',
+    id: 'release',
+    title: 'Download the finished .apk from GitHub Releases',
+    detail: 'Wait ~2 minutes under the Actions tab, then open your repo’s Releases page on your phone and tap the .apk file directly.',
   },
   {
-    id: 'listing',
-    title: 'Upload listing graphics and Privacy Policy',
-    detail: 'Use the bundled 512×512 icon, 1024×500 feature graphic, 2+ widget screenshots, and your live /privacy URL.',
-  },
-  {
-    id: 'review',
-    title: 'Pass testing & submit for Play Store review',
-    detail: 'New personal accounts require 12 testers in a 14-day closed test before Production rollout. Answer “No” for ads and data collection.',
+    id: 'install',
+    title: 'Tap to install (allow Unknown Sources)',
+    detail: 'When Android asks, allow “Install unknown apps” for your browser once. Then long-press your home screen → Widgets → add it.',
   },
 ] as const;
 
@@ -65,8 +60,6 @@ export const ApkPanel: React.FC<ApkPanelProps> = ({config, onChangeStyle, onNoti
   const [applicationId, setApplicationId] = useState<string>(() =>
     defaultPackageId(config.xHandle)
   );
-  const [versionName, setVersionName] = useState('1.0.0');
-  const [versionCode, setVersionCode] = useState(1);
   const [downloading, setDownloading] = useState(false);
   const [downloaded, setDownloaded] = useState(false);
   const [downloadError, setDownloadError] = useState<string | null>(null);
@@ -77,12 +70,21 @@ export const ApkPanel: React.FC<ApkPanelProps> = ({config, onChangeStyle, onNoti
     [applicationId]
   );
 
+  const apkSlug = useMemo(
+    () =>
+      config.name
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '') || 'atlas',
+    [config.name]
+  );
+
   const privacyUrl = useMemo(() => {
     if (typeof window === 'undefined') return '/privacy';
     return `${window.location.origin}/privacy`;
   }, []);
 
-  const completedCount = PLAY_STORE_STEPS.filter((step) => checked[step.id]).length;
+  const completedCount = INSTALL_STEPS.filter((step) => checked[step.id]).length;
 
   const toggleStep = (id: string) => {
     setChecked((prev) => {
@@ -105,9 +107,19 @@ export const ApkPanel: React.FC<ApkPanelProps> = ({config, onChangeStyle, onNoti
     }
   };
 
+  const handleCopyGitCommands = async () => {
+    const cmds = `git init && git add . && git commit -m "Initial ${config.name} widget" && git branch -M main`;
+    try {
+      await navigator.clipboard.writeText(cmds);
+      onNotify('Git commands copied');
+    } catch {
+      onNotify('Could not copy commands');
+    }
+  };
+
   const handleDownloadZip = async () => {
     if (!packageValid) {
-      setDownloadError('Use a unique lowercase package ID like com.yourname.atlaswidget.');
+      setDownloadError('Use a lowercase package ID like com.yourname.atlaswidget.');
       return;
     }
     setDownloading(true);
@@ -121,8 +133,8 @@ export const ApkPanel: React.FC<ApkPanelProps> = ({config, onChangeStyle, onNoti
           role: config.role,
           xHandle: config.xHandle,
           applicationId: applicationId.trim().toLowerCase(),
-          versionName: versionName.trim() || '1.0.0',
-          versionCode: Math.max(1, Math.floor(versionCode) || 1),
+          versionName: '1.0.0',
+          versionCode: 1,
           privacyPolicyUrl: privacyUrl,
           widgetStyle: config.widgetStyle,
           defaultDestination: config.defaultDestination,
@@ -134,25 +146,20 @@ export const ApkPanel: React.FC<ApkPanelProps> = ({config, onChangeStyle, onNoti
       });
       if (!res.ok) {
         const body = (await res.json().catch(() => ({}))) as {error?: string};
-        throw new Error(body.error || 'Could not build the Play Store project zip.');
+        throw new Error(body.error || 'Could not build the APK project zip.');
       }
       const blob = await res.blob();
-      const slug =
-        config.name
-          .toLowerCase()
-          .replace(/[^a-z0-9]+/g, '-')
-          .replace(/^-|-$/g, '') || 'atlas';
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement('a');
       anchor.href = url;
-      anchor.download = `${slug}-play-store-android.zip`;
+      anchor.download = `${apkSlug}-github-apk.zip`;
       document.body.appendChild(anchor);
       anchor.click();
       anchor.remove();
       URL.revokeObjectURL(url);
       setDownloaded(true);
       setChecked((prev) => {
-        const next = {...prev, zip: true};
+        const next = {...prev, download: true};
         try {
           window.localStorage.setItem(CHECKLIST_STORAGE_KEY, JSON.stringify(next));
         } catch {
@@ -160,7 +167,7 @@ export const ApkPanel: React.FC<ApkPanelProps> = ({config, onChangeStyle, onNoti
         }
         return next;
       });
-      onNotify('Play Store Android project downloaded');
+      onNotify('GitHub APK project downloaded');
       window.setTimeout(() => setDownloaded(false), 3500);
     } catch (err) {
       setDownloadError(
@@ -176,70 +183,46 @@ export const ApkPanel: React.FC<ApkPanelProps> = ({config, onChangeStyle, onNoti
       <div className="mx-auto flex w-full max-w-xl flex-col gap-6">
         <div>
           <h2 className="font-[Fraunces] text-2xl font-medium tracking-[-0.03em] text-[#f3f1ec] [text-wrap:balance]">
-            Publish {config.name} on the Google Play Store
+            Install {config.name} as a real Android APK
           </h2>
           <p className="mt-2 text-sm leading-relaxed text-[#a7a39b]">
-            Publishing directly requires your own Google Play Console account and upload signing key. Everything else is packaged here—target SDK 35, signed-ready Android App Bundle (<code className="font-mono text-[#f3f1ec]">.aab</code>), store artwork, Privacy Policy, and all three native home-screen widgets.
+            Because this web workspace has no Android SDK to compile the binary directly, the project auto-builds <code className="font-mono text-[#f3f1ec]">{apkSlug}-widget.apk</code> on GitHub and publishes it straight to your repo’s <strong>Releases</strong> page—no Play Store listing or 14-day wait needed.
           </p>
         </div>
 
-        {/* Store Package Builder */}
+        {/* Download GitHub APK Project */}
         <section className="rounded-2xl border border-[#2c2e34] bg-[#16181c] p-5">
           <div className="flex items-start justify-between gap-4">
             <div>
               <h3 className="text-base font-semibold text-[#f3f1ec]">
-                Play Store bundle project
+                GitHub APK builder project
               </h3>
               <p className="mt-1 text-xs leading-relaxed text-[#a7a39b]">
-                Pick a unique Package ID before downloading—Google Play rejects duplicate IDs.
+                Bundles your mascot icon, X/Grok deep links, all 3 home-screen widgets, and the automated GitHub Release workflow.
               </p>
             </div>
             <Smartphone className="h-5 w-5 shrink-0 text-[#a7a39b]" />
           </div>
 
-          <div className="mt-4 grid gap-3 sm:grid-cols-[1fr_5.5rem_5rem]">
-            <label className="flex flex-col gap-1">
-              <span className="text-[11px] font-medium text-[#a7a39b]">Application ID</span>
-              <input
-                type="text"
-                value={applicationId}
-                onChange={(e) => {
-                  setApplicationId(e.target.value);
-                  setDownloadError(null);
-                }}
-                placeholder="com.yourname.atlaswidget"
-                spellCheck={false}
-                className={`min-h-[42px] rounded-xl border bg-[#121314] px-3 text-sm font-mono text-[#f3f1ec] outline-none transition ${
-                  packageValid
-                    ? 'border-[#34363c] focus:border-[#f3f1ec]/50'
-                    : 'border-[#ff6b6b]/70 focus:border-[#ff6b6b]'
-                }`}
-              />
-            </label>
-            <label className="flex flex-col gap-1">
-              <span className="text-[11px] font-medium text-[#a7a39b]">Version</span>
-              <input
-                type="text"
-                value={versionName}
-                onChange={(e) => setVersionName(e.target.value)}
-                placeholder="1.0.0"
-                className="min-h-[42px] rounded-xl border border-[#34363c] bg-[#121314] px-3 text-sm tabular-nums text-[#f3f1ec] outline-none focus:border-[#f3f1ec]/50"
-              />
-            </label>
-            <label className="flex flex-col gap-1">
-              <span className="text-[11px] font-medium text-[#a7a39b]">Code</span>
-              <input
-                type="number"
-                min={1}
-                step={1}
-                value={versionCode}
-                onChange={(e) => setVersionCode(Math.max(1, Number(e.target.value) || 1))}
-                className="min-h-[42px] rounded-xl border border-[#34363c] bg-[#121314] px-3 text-sm tabular-nums text-[#f3f1ec] outline-none focus:border-[#f3f1ec]/50"
-              />
-            </label>
-          </div>
+          <label className="mt-4 flex flex-col gap-1">
+            <span className="text-[11px] font-medium text-[#a7a39b]">Android Package ID</span>
+            <input
+              type="text"
+              value={applicationId}
+              onChange={(e) => {
+                setApplicationId(e.target.value);
+                setDownloadError(null);
+              }}
+              placeholder="com.yourname.atlaswidget"
+              spellCheck={false}
+              className={`min-h-[42px] rounded-xl border bg-[#121314] px-3 text-sm font-mono text-[#f3f1ec] outline-none transition ${
+                packageValid
+                  ? 'border-[#34363c] focus:border-[#f3f1ec]/50'
+                  : 'border-[#ff6b6b]/70 focus:border-[#ff6b6b]'
+              }`}
+            />
+          </label>
 
-          {/* Widget preview selector */}
           <div className="mt-4 grid grid-cols-3 gap-2">
             {(
               [
@@ -269,20 +252,6 @@ export const ApkPanel: React.FC<ApkPanelProps> = ({config, onChangeStyle, onNoti
             })}
           </div>
 
-          {/* Included Play Store Graphics preview */}
-          <div className="mt-4 grid grid-cols-[1fr_4.5rem] items-center gap-3 rounded-xl border border-[#2c2e34] bg-[#121314] p-2.5">
-            <img
-              src="/play-store-feature-1024x500.png"
-              alt="Play Store feature graphic preview (1024 by 500)"
-              className="aspect-[1024/500] w-full rounded-lg border border-[#2c2e34] object-cover"
-            />
-            <img
-              src="/play-store-icon-512x512.png"
-              alt="Play Store icon preview (512 by 512)"
-              className="aspect-square w-full rounded-xl border border-[#2c2e34] object-cover"
-            />
-          </div>
-
           <button
             type="button"
             onClick={() => void handleDownloadZip()}
@@ -292,7 +261,7 @@ export const ApkPanel: React.FC<ApkPanelProps> = ({config, onChangeStyle, onNoti
             {downloading ? (
               <>
                 <Loader2 className="h-4 w-4 animate-spin" />
-                <span>Packaging Play Store bundle…</span>
+                <span>Building APK project…</span>
               </>
             ) : downloaded ? (
               <>
@@ -302,7 +271,7 @@ export const ApkPanel: React.FC<ApkPanelProps> = ({config, onChangeStyle, onNoti
             ) : (
               <>
                 <Download className="h-4 w-4" />
-                <span>Download Play Store Project (.zip)</span>
+                <span>Download GitHub APK Project (.zip)</span>
               </>
             )}
           </button>
@@ -312,53 +281,19 @@ export const ApkPanel: React.FC<ApkPanelProps> = ({config, onChangeStyle, onNoti
           )}
         </section>
 
-        {/* Live Privacy Policy URL required by Google Play */}
-        <section className="rounded-2xl border border-[#2c2e34] bg-[#16181c] p-5">
-          <div className="flex items-start justify-between gap-3">
-            <div className="min-w-0">
-              <h3 className="flex items-center gap-2 text-sm font-semibold text-[#f3f1ec]">
-                <ShieldCheck className="h-4 w-4 text-[#a7a39b]" />
-                <span>Live Privacy Policy URL</span>
-              </h3>
-              <p className="mt-1 text-xs leading-relaxed text-[#a7a39b]">
-                Google Play requires a public HTTPS link before publishing. Use this page directly—or host the included <code className="font-mono text-[#f3f1ec]">PRIVACY_POLICY.md</code>.
-              </p>
-            </div>
-          </div>
-          <div className="mt-3 flex flex-wrap items-center gap-2">
-            <a
-              href="/privacy"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[#34363c] bg-[#121314] px-3.5 text-xs font-medium text-[#f3f1ec] hover:bg-[#26282d] whitespace-nowrap"
-            >
-              <span>Preview /privacy</span>
-              <ExternalLink className="h-3.5 w-3.5 text-[#a7a39b]" />
-            </a>
-            <button
-              type="button"
-              onClick={() => void handleCopyPrivacyUrl()}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[#34363c] px-3.5 text-xs font-medium text-[#f3f1ec] hover:bg-[#26282d] whitespace-nowrap"
-            >
-              <Copy className="h-3.5 w-3.5 text-[#a7a39b]" />
-              <span>Copy URL</span>
-            </button>
-          </div>
-        </section>
-
-        {/* Interactive Play Store Submission Checklist */}
+        {/* Step-by-step GitHub APK + Unknown Sources Guide */}
         <section className="rounded-2xl border border-[#2c2e34] bg-[#16181c] p-5">
           <div className="flex items-baseline justify-between gap-4">
             <h3 className="text-base font-semibold text-[#f3f1ec]">
-              Launch checklist
+              Install via GitHub APK (4 steps)
             </h3>
             <span className="text-xs font-medium tabular-nums text-[#a7a39b]">
-              {completedCount}/{PLAY_STORE_STEPS.length} done
+              {completedCount}/{INSTALL_STEPS.length} done
             </span>
           </div>
 
           <ul className="mt-4 divide-y divide-[#2c2e34]/80">
-            {PLAY_STORE_STEPS.map((step) => {
+            {INSTALL_STEPS.map((step) => {
               const isDone = Boolean(checked[step.id]);
               return (
                 <li key={step.id} className="py-3 first:pt-0 last:pb-0">
@@ -393,11 +328,61 @@ export const ApkPanel: React.FC<ApkPanelProps> = ({config, onChangeStyle, onNoti
               );
             })}
           </ul>
+
+          <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-[#2c2e34] pt-4">
+            <button
+              type="button"
+              onClick={() => void handleCopyGitCommands()}
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[#34363c] px-3.5 text-xs font-medium text-[#f3f1ec] hover:bg-[#26282d] whitespace-nowrap"
+            >
+              <Copy className="h-3.5 w-3.5 text-[#a7a39b]" />
+              <span>Copy git init command</span>
+            </button>
+            <a
+              href="https://github.com/new"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[#34363c] px-3.5 text-xs font-medium text-[#f3f1ec] hover:bg-[#26282d] whitespace-nowrap"
+            >
+              <span>Create GitHub repo</span>
+              <ExternalLink className="h-3.5 w-3.5 text-[#a7a39b]" />
+            </a>
+          </div>
+        </section>
+
+        {/* Play Store Private Library (Internal App Sharing) option */}
+        <section className="rounded-2xl border border-[#2c2e34] bg-[#16181c] p-5">
+          <h3 className="flex items-center gap-2 text-sm font-semibold text-[#f3f1ec]">
+            <ShieldCheck className="h-4 w-4 text-[#a7a39b]" />
+            <span>Or install privately via Google Play (no public listing)</span>
+          </h3>
+          <p className="mt-1.5 text-xs leading-relaxed text-[#a7a39b]">
+            If you have Google Play Console, open <strong className="text-[#f3f1ec]">Testing → Internal app sharing</strong> and upload the generated <code className="font-mono text-[#f3f1ec]">.aab</code> or <code className="font-mono text-[#f3f1ec]">.apk</code>. You get a private link that installs straight through the Play Store app with zero 14-day testing wait.
+          </p>
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <a
+              href="https://play.google.com/console"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[#34363c] px-3.5 text-xs font-medium text-[#f3f1ec] hover:bg-[#26282d] whitespace-nowrap"
+            >
+              <span>Open Play Console</span>
+              <ExternalLink className="h-3.5 w-3.5 text-[#a7a39b]" />
+            </a>
+            <button
+              type="button"
+              onClick={() => void handleCopyPrivacyUrl()}
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[#34363c] px-3.5 text-xs font-medium text-[#f3f1ec] hover:bg-[#26282d] whitespace-nowrap"
+            >
+              <Copy className="h-3.5 w-3.5 text-[#a7a39b]" />
+              <span>Copy /privacy URL</span>
+            </button>
+          </div>
         </section>
 
         {/* Instant Install Fallback + Linked Destinations */}
         <section className="flex flex-wrap items-center justify-between gap-3 border-t border-[#2c2e34] pt-4 text-xs text-[#a7a39b]">
-          <PWAInstallButton compact label="Install PWA while testing" />
+          <PWAInstallButton compact label="Add web shortcut now" />
           <div className="flex flex-wrap items-center gap-4">
             <a
               href={buildXProfileUrl(config.xHandle)}

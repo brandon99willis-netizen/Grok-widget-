@@ -216,7 +216,7 @@ export default function App() {
                 : 'border-transparent hover:text-[#f3f1ec]'
             }`}
           >
-            Play Store
+            Install APK
           </button>
           <button
             type="button"
@@ -296,7 +296,7 @@ export default function App() {
                 className="flex min-h-[48px] min-w-[56px] flex-col items-center justify-center gap-1 rounded-2xl text-[#f3f1ec] hover:bg-[#26282d]"
               >
                 <Download className="h-5 w-5" />
-                <span className="text-[10px] text-[#a7a39b]">Play</span>
+                <span className="text-[10px] text-[#a7a39b]">APK</span>
               </button>
             </div>
             <p className="text-center text-[11px] text-[#6f6c66]">
@@ -426,7 +426,7 @@ export default function App() {
             [
               {id: 'widget', label: 'Widget', Icon: Sparkles},
               {id: 'chat', label: 'Chat', Icon: MessageCircle},
-              {id: 'apk', label: 'Play Store', Icon: Smartphone},
+              {id: 'apk', label: 'APK', Icon: Smartphone},
               {id: 'settings', label: 'Settings', Icon: Settings2},
             ] as const
           ).map(({id, label, Icon}) => {
