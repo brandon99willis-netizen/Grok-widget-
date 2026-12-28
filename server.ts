@@ -67,6 +67,78 @@ async function createServer() {
     });
   });
 
+  // Public crawlable Privacy Policy HTML page required by Google Play Console
+  app.get('/privacy', (_req, res) => {
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.send(`<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Privacy Policy — Atlas</title>
+    <style>
+      body {
+        margin: 0;
+        padding: 48px 20px;
+        background: #0e0f11;
+        color: #f3f1ec;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        line-height: 1.65;
+      }
+      main {
+        max-width: 680px;
+        margin: 0 auto;
+        background: #141619;
+        border: 1px solid rgba(243, 241, 236, 0.1);
+        border-radius: 24px;
+        padding: 36px 28px;
+      }
+      h1 {
+        font-family: Georgia, serif;
+        font-size: 2rem;
+        margin: 0 0 8px;
+        letter-spacing: -0.02em;
+      }
+      h2 {
+        font-size: 1.05rem;
+        margin: 28px 0 8px;
+        color: #f3f1ec;
+      }
+      p, li { color: #a7a39b; font-size: 0.96rem; }
+      ul { padding-left: 20px; }
+      a { color: #f3f1ec; }
+      .meta { font-size: 0.85rem; color: #6f6c66; margin-bottom: 24px; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Privacy Policy for Atlas</h1>
+      <p class="meta">Last updated: ${new Date().toISOString().slice(0, 10)}</p>
+      <p>Atlas is a lightweight home-screen widget and launcher that opens your chosen X and Grok pages in one tap.</p>
+
+      <h2>Information We Collect</h2>
+      <p>Atlas does <strong>not</strong> collect, store on external servers, sell, or share personal information.</p>
+      <ul>
+        <li>No account or login is required inside Atlas.</li>
+        <li>No ads, advertising IDs, or third-party tracking SDKs are included.</li>
+        <li>Widget customization settings and saved prompt history stay locally on your device.</li>
+      </ul>
+
+      <h2>Third-Party Services</h2>
+      <p>When you tap a widget button, Atlas opens external links to X (x.com) or Grok (grok.com) in your browser or installed app. If you choose to use an optional server-side chat integration, your message is forwarded solely to answer that request and is not retained by Atlas. External services operate under their own privacy policies.</p>
+
+      <h2>Children's Privacy</h2>
+      <p>Atlas does not knowingly collect personal information from children under 13.</p>
+
+      <h2>Changes to This Policy</h2>
+      <p>Any updates to this policy will be posted on this page with an updated date.</p>
+
+      <p style="margin-top: 32px;"><a href="/">← Back to Atlas</a></p>
+    </main>
+  </body>
+</html>`);
+  });
+
   // Server-side Grok (xAI) chat proxy
   app.post('/api/grok/chat', async (req, res) => {
     const {apiKey, model} = getXaiConfig();
@@ -147,6 +219,14 @@ async function createServer() {
       const name = typeof body.name === 'string' ? body.name.trim().slice(0, 24) : 'Atlas';
       const role = typeof body.role === 'string' ? body.role.trim().slice(0, 32) : 'Your Grok';
       const xHandle = typeof body.xHandle === 'string' ? body.xHandle.trim().slice(0, 20) : '';
+      const applicationId =
+        typeof body.applicationId === 'string' ? body.applicationId.trim().slice(0, 80) : '';
+      const versionName =
+        typeof body.versionName === 'string' ? body.versionName.trim().slice(0, 16) : '1.0.0';
+      const versionCode =
+        typeof body.versionCode === 'number' ? body.versionCode : Number(body.versionCode || 1);
+      const privacyPolicyUrl =
+        typeof body.privacyPolicyUrl === 'string' ? body.privacyPolicyUrl.trim().slice(0, 240) : '';
       const widgetStyle =
         body.widgetStyle === 'pill' || body.widgetStyle === 'mini' ? body.widgetStyle : 'companion';
       const defaultDestination = body.defaultDestination === 'grok-web' ? 'grok-web' : 'x-grok';
@@ -170,6 +250,10 @@ async function createServer() {
         name: name || 'Atlas',
         role: role || 'Your Grok',
         xHandle,
+        applicationId,
+        versionName,
+        versionCode,
+        privacyPolicyUrl,
         widgetStyle,
         defaultDestination,
         quickPrompts,
@@ -177,15 +261,17 @@ async function createServer() {
         icon192Buffer: safeReadPublicPng('pwa-192x192.png'),
         icon512Buffer: safeReadPublicPng('pwa-512x512.png'),
         maskable512Buffer: safeReadPublicPng('pwa-maskable-512x512.png'),
+        playStoreIconBuffer: safeReadPublicPng('play-store-icon-512x512.png'),
+        featureGraphicBuffer: safeReadPublicPng('play-store-feature-1024x500.png'),
       });
 
       const slug = (name || 'atlas').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'atlas';
       res.setHeader('Content-Type', 'application/zip');
-      res.setHeader('Content-Disposition', `attachment; filename="${slug}-grok-widget-android.zip"`);
+      res.setHeader('Content-Disposition', `attachment; filename="${slug}-play-store-android.zip"`);
       res.setHeader('Cache-Control', 'no-store');
       res.send(zipBuffer);
     } catch {
-      res.status(500).json({error: 'Could not generate the Android widget project right now.'});
+      res.status(500).json({error: 'Could not generate the Play Store Android project right now.'});
     }
   });
 

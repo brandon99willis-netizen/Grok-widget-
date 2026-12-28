@@ -4,6 +4,10 @@ export interface AndroidExportPayload {
   name: string;
   role: string;
   xHandle: string;
+  applicationId: string;
+  versionName: string;
+  versionCode: number;
+  privacyPolicyUrl: string;
   widgetStyle: 'companion' | 'pill' | 'mini';
   defaultDestination: 'x-grok' | 'grok-web';
   quickPrompts: Array<{label: string; text: string}>;
@@ -11,6 +15,8 @@ export interface AndroidExportPayload {
   icon192Buffer: Buffer;
   icon512Buffer: Buffer;
   maskable512Buffer: Buffer;
+  playStoreIconBuffer: Buffer;
+  featureGraphicBuffer: Buffer;
 }
 
 function escapeXml(raw: string): string {
@@ -39,10 +45,45 @@ function sanitizeLabel(raw: string, fallback: string, maxLen: number): string {
   return cleaned || fallback;
 }
 
+function sanitizeApplicationId(raw: string): string {
+  const cleaned = raw.trim().toLowerCase();
+  const valid = /^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*){2,5}$/.test(cleaned);
+  return valid ? cleaned : 'com.yourname.atlaswidget';
+}
+
+function sanitizeVersionName(raw: string): string {
+  const cleaned = raw.trim();
+  return /^\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(cleaned) ? cleaned : '1.0.0';
+}
+
+function sanitizeVersionCode(raw: number): number {
+  if (!Number.isFinite(raw)) return 1;
+  return Math.max(1, Math.min(2100000000, Math.floor(raw)));
+}
+
+function sanitizeHttpsUrl(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.toString();
+    }
+  } catch {
+    // Ignore invalid URLs
+  }
+  return '';
+}
+
 export async function buildAndroidApkZip(payload: AndroidExportPayload): Promise<Buffer> {
   const appName = sanitizeLabel(payload.name, 'Atlas', 24);
   const subtitle = sanitizeLabel(payload.role, 'Your Grok', 32);
   const xHandle = sanitizeHandle(payload.xHandle);
+  const pkg = sanitizeApplicationId(payload.applicationId);
+  const pkgPath = `app/src/main/java/${pkg.replace(/\./g, '/')}`;
+  const versionName = sanitizeVersionName(payload.versionName);
+  const versionCode = sanitizeVersionCode(payload.versionCode);
+  const privacyUrl = sanitizeHttpsUrl(payload.privacyPolicyUrl);
   const defaultDestUrl =
     payload.defaultDestination === 'grok-web'
       ? 'https://grok.com'
@@ -58,8 +99,6 @@ export async function buildAndroidApkZip(payload: AndroidExportPayload): Promise
     prompts.push(defaults[prompts.length]);
   }
 
-  const pkg = 'com.atlas.grokwidget';
-  const pkgPath = 'app/src/main/java/com/atlas/grokwidget';
   const zip = new JSZip();
 
   // Root Gradle files
@@ -118,8 +157,25 @@ android {
         applicationId = "${pkg}"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = ${versionCode}
+        versionName = "${versionName}"
+    }
+
+    val keystorePath = System.getenv("KEYSTORE_FILE")
+    val hasReleaseSigning = !keystorePath.isNullOrBlank() &&
+        !System.getenv("KEYSTORE_PASSWORD").isNullOrBlank() &&
+        !System.getenv("KEY_ALIAS").isNullOrBlank() &&
+        !System.getenv("KEY_PASSWORD").isNullOrBlank()
+
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = file(keystorePath!!)
+                storePassword = System.getenv("KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("KEY_ALIAS")
+                keyPassword = System.getenv("KEY_PASSWORD")
+            }
+        }
     }
 
     buildTypes {
@@ -129,6 +185,9 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
     }
 
@@ -1059,10 +1118,102 @@ class AtlasMiniWidget : AppWidgetProvider() {
   zip.file('app/src/main/res/mipmap-xxxhdpi/ic_launcher.png', payload.icon512Buffer);
   zip.file('app/src/main/res/mipmap-xxxhdpi/ic_launcher_round.png', payload.maskable512Buffer);
 
-  // GitHub Actions auto-build workflow so user can get an APK without installing Android Studio
+  // Play Store listing graphic assets (512x512 icon + 1024x500 feature graphic, 8-bit PNG, no alpha)
+  zip.file('play-store-assets/play-store-icon-512x512.png', payload.playStoreIconBuffer);
+  zip.file('play-store-assets/play-store-feature-1024x500.png', payload.featureGraphicBuffer);
+
+  // Privacy Policy template required by Google Play Console
   zip.file(
-    '.github/workflows/build-apk.yml',
-    `name: Build Atlas Android APK
+    'PRIVACY_POLICY.md',
+    `# Privacy Policy for ${appName}
+
+_Last updated: ${new Date().toISOString().slice(0, 10)}_
+
+${appName} ("the App") is a lightweight home-screen widget and launcher that opens your chosen X and Grok pages in one tap.
+
+## Data We Collect
+The App does **not** collect, transmit, sell, or share any personal information.
+
+- **No account required:** You do not sign in inside the App.
+- **No analytics or ads:** The App contains no advertising SDKs, trackers, or third-party analytics.
+- **Local settings only:** Any widget preferences stay on your device.
+
+## Third-Party Links
+When you tap a widget button, the App opens external links to X (\`x.com\`) or Grok (\`grok.com\`) in your browser or installed app. Those services operate under their own privacy policies.
+
+## Contact
+If you have questions about this policy, add your developer contact email before publishing to Google Play.
+`
+  );
+
+  // Google Play Store submission guide & listing copy
+  zip.file(
+    'PLAY_STORE_GUIDE.md',
+    `# Publish ${appName} on the Google Play Store
+
+This project is pre-configured for **Google Play App Bundle (.aab)** submission.
+
+- **Application ID:** \`${pkg}\`
+- **Version:** \`${versionName}\` (code \`${versionCode}\`)
+- **Target SDK:** \`35\` (Android 15 — meets Google Play requirements)
+- **Min SDK:** \`26\` (Android 8.0+)
+- **Play Store Icon:** \`play-store-assets/play-store-icon-512x512.png\`
+- **Feature Graphic:** \`play-store-assets/play-store-feature-1024x500.png\`
+- **Privacy Policy URL:** ${privacyUrl ? `\`${privacyUrl}\`` : 'Host `PRIVACY_POLICY.md` publicly (e.g. GitHub Pages or your hosted web app `/privacy` page)'}
+
+## Step 1: Build Your Signed Play Store Bundle (.aab)
+Google Play requires a **signed Android App Bundle (\`.aab\`)**—not a debug APK.
+
+### Option A — Android Studio (Easiest)
+1. Open this unzipped folder in Android Studio.
+2. Choose **Build → Generate Signed Bundle / APK → Android App Bundle**.
+3. Create a new upload keystore (save the \`.jks\` file and passwords somewhere safe—never commit them to GitHub!).
+4. Choose the **release** build variant and export \`app-release.aab\`.
+
+### Option B — GitHub Actions (Automated)
+1. Push this folder to a **private** GitHub repository.
+2. Generate an upload keystore locally:
+   \`\`\`bash
+   keytool -genkey -v -keystore upload-keystore.jks -keyalg RSA -keysize 2048 -validity 10000 -alias upload
+   base64 -w 0 upload-keystore.jks
+   \`\`\`
+3. In your GitHub repo, go to **Settings → Secrets and variables → Actions** and add:
+   - \`ANDROID_KEYSTORE_BASE64\` (base64 output above)
+   - \`ANDROID_KEYSTORE_PASSWORD\`
+   - \`ANDROID_KEY_ALIAS\` (e.g., \`upload\`)
+   - \`ANDROID_KEY_PASSWORD\`
+4. Run **Build Play Store Bundle (.aab) & APK** under the **Actions** tab and download \`app-release.aab\`.
+
+## Step 2: Create Your Google Play Console Listing
+1. Register at **play.google.com/console** ($25 one-time fee) and verify your developer identity.
+2. Click **Create app** and enter:
+   - **App name:** ${appName} — Grok Widget
+   - **Default language:** English (United States)
+   - **App or game:** App
+   - **Free or paid:** Free
+3. Upload store graphics from \`play-store-assets/\` plus 2+ phone screenshots showing the home-screen widget.
+4. Paste these ready-made descriptions:
+   - **Short description (≤ 80 chars):** Cute home-screen widgets for one-tap access to your X profile and Grok.
+   - **Full description:** ${appName} puts a friendly home-screen widget right on your Android screen for quick, one-tap access to Grok and X. Pick from three resizable widget layouts—a 4×2 companion card with quick prompt buttons, a compact 4×1 search pill bar, or a 2×2 mini mascot badge. No accounts, no ads, and no tracking.
+
+## Step 3: Complete Required Play Console Policies
+- **Privacy Policy:** Paste your public HTTPS Privacy Policy URL${privacyUrl ? ` (\`${privacyUrl}\`)` : ' (you can use your live app’s `/privacy` URL)'}.
+- **Data Safety:** Select **No** for collecting or sharing user data.
+- **Ads:** Select **No, my app does not contain ads**.
+- **App access:** Select **All functionality is available without special access**.
+- **Content rating:** Complete the short IARC questionnaire (likely Everyone).
+
+## Step 4: Upload & Roll Out
+- **Personal developer accounts created after Nov 2023:** Google requires **12 opted-in testers** running a **Closed test for 14 continuous days** before granting Production access.
+- Upload your signed \`app-release.aab\` to **Testing → Closed testing**, invite 12 testers, then apply for Production after 14 days.
+`
+  );
+
+  // GitHub Actions auto-build workflow for both Play Store .aab bundle and debug .apk
+  const artifactSlug = appName.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'atlas';
+  zip.file(
+    '.github/workflows/build-play-store.yml',
+    `name: Build Play Store Bundle (.aab) & APK
 
 on:
   push:
@@ -1086,13 +1237,39 @@ jobs:
         with:
           gradle-version: 8.10.2
 
-      - name: Build Debug APK
+      - name: Decode upload keystore (if configured in GitHub Secrets)
+        id: signing
+        env:
+          KEYSTORE_B64: \${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/upload-keystore.jks"
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build Debug APK (for direct phone testing)
         run: gradle assembleDebug --no-daemon
 
-      - name: Upload APK artifact
+      - name: Build Google Play App Bundle (.aab)
+        env:
+          KEYSTORE_FILE: \${{ steps.signing.outputs.signed == 'true' && format('{0}/upload-keystore.jks', runner.temp) || '' }}
+          KEYSTORE_PASSWORD: \${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: \${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: \${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: gradle bundleRelease --no-daemon
+
+      - name: Upload Play Store Bundle (.aab)
         uses: actions/upload-artifact@v4
         with:
-          name: ${appName.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'atlas'}-grok-widget-apk
+          name: ${artifactSlug}-play-store-aab
+          path: app/build/outputs/bundle/release/app-release.aab
+
+      - name: Upload Debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${artifactSlug}-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
 `
   );
@@ -1100,27 +1277,28 @@ jobs:
   // Friendly README
   zip.file(
     'README.md',
-    `# ${appName} — Android Grok Widget APK
+    `# ${appName} — Google Play Store Widget Project
 
-Your custom Android app and home-screen widgets linking directly to X and Grok.
+Your custom Android app and home-screen widgets linking directly to X and Grok, ready for Google Play (\`.aab\`) or direct phone testing (\`.apk\`).
+
+- **Application ID:** \`${pkg}\`
+- **Version:** \`${versionName}\` (\`${versionCode}\`)
+
+See **\`PLAY_STORE_GUIDE.md\`** for the complete step-by-step Play Console publishing walkthrough, store graphics, and Data Safety answers.
 
 ## Included Home-Screen Widgets
 1. **${appName} Card (4×2)** — Muse-style companion card with mascot, greeting, quick prompts, Talk to ${appName} button, and X shortcut.
 2. **${appName} Pill (4×1)** — Compact Gemini-style search bar with mascot on the left and quick X button on the right.
 3. **${appName} Mini (2×2)** — Cute square mascot shortcut badge.
 
-## Option 1: Build APK automatically on GitHub (No Android Studio needed)
-1. Upload this unzipped folder to a new GitHub repository.
-2. Open the **Actions** tab and click **Build Atlas Android APK** → **Run workflow**.
-3. Download the finished \`app-debug.apk\` artifact and install it on your Android phone.
+## Included Play Store Assets
+- \`play-store-assets/play-store-icon-512x512.png\` (512×512 hi-res store icon)
+- \`play-store-assets/play-store-feature-1024x500.png\` (1024×500 feature graphic)
+- \`PRIVACY_POLICY.md\` (ready to publish for Play Console)
 
-## Option 2: Build APK in Android Studio
-1. Open this folder in Android Studio.
-2. Let Gradle sync, then choose **Build → Build Bundle(s) / APK(s) → Build APK(s)**.
-3. Copy \`app/build/outputs/apk/debug/app-debug.apk\` to your phone and tap to install.
-
-## Pinning the Widget
-Open ${appName} on your phone and tap one of the **Add Widget** buttons, or long-press your Android home screen → **Widgets** → **${appName}**.
+## Quick Build
+- **Play Store (.aab):** Open in Android Studio → **Build → Generate Signed Bundle / APK → Android App Bundle**, or add upload keystore secrets to GitHub Actions and run **Build Play Store Bundle (.aab) & APK**.
+- **Direct test (.apk):** Run the workflow on GitHub and download \`app-debug.apk\`, or choose **Build → Build APK(s)** in Android Studio.
 
 - Default Grok destination: \`${defaultDestUrl}\`
 - Linked X profile: \`${xProfileUrl}\`
