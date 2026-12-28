@@ -1,0 +1,6 @@
+{
+  "name": "Atlas — Your Grok Widget",
+  "description": "Atlas, a cute home-screen widget and installable Android companion linking directly to your X and Grok.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
